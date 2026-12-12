@@ -43,7 +43,7 @@
       </span>
     </p>
 
-    <form class="filter-bar" @submit.prevent="reload">
+    <form class="filter-bar" @submit.prevent="submitQuery">
       <label v-for="field in filterFields" :key="field" class="filter-item">
         <span>{{ field }}</span>
         <input v-model="filters[field]" :data-testid="`filter-${field}`" :placeholder="`按${field}检索`" />
@@ -53,17 +53,22 @@
     </form>
 
     <div class="table-scroll"><table class="data-table">
+      <colgroup>
+        <col v-for="column in meta.fields" :key="`col-${column}`" class="data-col" />
+        <col class="data-col status-col" />
+        <col class="data-col action-col" />
+      </colgroup>
       <thead>
         <tr>
           <th v-for="column in meta.fields" :key="column">{{ column }}</th>
           <th>当前状态</th>
-          <th>可执行动作</th>
+          <th class="action-head">可执行动作</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
-          <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
-          <td>{{ row.status }}</td>
+          <td v-for="column in meta.fields" :key="column" :title="cellText(row[column])" class="cell-wrap">{{ row[column] ?? '—' }}</td>
+          <td class="cell-wrap">{{ row.status }}</td>
           <td class="row-actions">
             <button
               v-for="action in meta.actions"
@@ -71,15 +76,17 @@
               class="link"
               type="button"
               :data-testid="`action-${row.id}-${action}`"
-              @click="runAction(action, row)"
+              @click="runAction(action, row, $event)"
             >
               {{ action }}
             </button>
           </td>
         </tr>
-        <tr v-if="!rows.length">
-          <td :colspan="meta.fields.length + 2" class="empty-state">
-            暂无{{ meta.name }}数据，可先登记{{ meta.entity }}
+        <tr v-if="!rows.length" class="empty-row">
+          <td v-for="column in meta.fields" :key="`empty-${column}`" class="empty-cell"></td>
+          <td class="empty-cell"></td>
+          <td class="row-actions empty-cell">
+            <span class="empty-state">暂无{{ meta.name }}数据，可先登记{{ meta.entity }}</span>
           </td>
         </tr>
       </tbody>
@@ -110,7 +117,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 
 import {
   createEntry,
@@ -119,6 +126,7 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/local-service'
+import { ENTRIES_CHANGED_EVENT } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
 import {
   canPublishAfterApproval,
@@ -138,11 +146,16 @@ const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
 const crossMessage = ref('')
+// 输入框里的草稿条件；只有点「查询」或重置后才会同步成已提交条件，
+// 其他窗口写入数据触发的静默刷新始终沿用已提交条件，不会把草稿查询带出去。
 const filters = ref<Record<string, string>>({})
+const appliedFilters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+// 记录动作发生前落在哪个按钮上，刷新后把焦点还给当前列表里同一条记录的同一动作。
+const restoreFocus = ref<{ id: number; action: string } | null>(null)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -218,7 +231,6 @@ const crossState = computed<CrossItem[]>(() => {
 
   if (key === 'archive') {
     for (const row of rows.value) {
-      const code = String(row['档案标识'] ?? '') || String(row['备注'] ?? '')
       items.push({
         key: `dist-archive-${row.id}`,
         label: `分发→归档`,
@@ -370,15 +382,21 @@ const statusSummary = computed(() =>
   })),
 )
 
+function cellText(value: unknown): string {
+  return value === null || value === undefined || value === '' ? '' : String(value)
+}
+
 function resetFilters() {
   filters.value = {}
+  appliedFilters.value = {}
   void reload()
 }
 
 async function exportRows() {
   errorMessage.value = ''
   try {
-    await downloadEntries(meta.key, filters.value)
+    // 导出按当前已提交的查询条件，清单只含本次查询命中的记录。
+    await downloadEntries(meta.key, appliedFilters.value)
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '导出失败'
   }
@@ -405,30 +423,78 @@ async function submitCreate() {
   }
 }
 
-async function runAction(action: string, row: EntryRow) {
+async function runAction(action: string, row: EntryRow, event: MouseEvent) {
   errorMessage.value = ''
+  // 刷新前记住触发动作的按钮，成功后把焦点还给当前列表里同一篇稿的同一动作。
+  const trigger = event.currentTarget as HTMLElement | null
+  restoreFocus.value = trigger
+    ? { id: Number(row.id), action }
+    : null
   try {
     const result = await applyAction(meta.key, Number(row.id), action)
-    if (!result.ok) throw new Error(result.message)
+    if (!result.ok) {
+      restoreFocus.value = null
+      throw new Error(result.message)
+    }
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
   }
 }
 
+function applyRestoredFocus() {
+  const target = restoreFocus.value
+  restoreFocus.value = null
+  if (!target) return
+  const selector = `[data-testid="action-${target.id}-${target.action}"]`
+  const button = document.querySelector<HTMLElement>(selector)
+  // 记录还在当前列表里才归还焦点；空结果下没有旧行，焦点自然停在原处，不会误触。
+  button?.focus()
+}
+
 let requestNumber = 0
+// 只有显式点「查询」提交时才把草稿条件固化为已提交条件；
+// 动作触发的刷新、跨窗口静默刷新都沿用已提交条件，避免未提交的草稿串进结果。
+function submitQuery() {
+  appliedFilters.value = { ...filters.value }
+  void reload()
+}
+
 async function reload() {
   const current = ++requestNumber
   errorMessage.value = ''
   try {
-    const payload = await listEntries(meta.key, filters.value)
+    const payload = await listEntries(meta.key, appliedFilters.value)
     if (current !== requestNumber) return
     rows.value = payload.items
     total.value = payload.total
+    await nextTick()
+    applyRestoredFocus()
   } catch (error) {
     if (current === requestNumber) errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
   }
 }
 
-onMounted(reload)
+// 其他窗口/标签页写入数据（登记、送审、校对提交等）后，本页按已提交条件静默刷新，
+// 无需重新查询；输入框中尚未提交的草稿条件原样保留。
+function handleExternalChange() {
+  const current = ++requestNumber
+  try {
+    const payload = listEntries(meta.key, appliedFilters.value)
+    if (current !== requestNumber) return
+    rows.value = payload.items
+    total.value = payload.total
+  } catch {
+    // 静默失败，等下次交互重新加载
+  }
+}
+
+onMounted(() => {
+  void reload()
+  window.addEventListener(ENTRIES_CHANGED_EVENT, handleExternalChange)
+})
+
+onUnmounted(() => {
+  window.removeEventListener(ENTRIES_CHANGED_EVENT, handleExternalChange)
+})
 </script>

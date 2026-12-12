@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>台账行为验证台</title>
+    <style>
+      body { margin: 0; font-family: monospace; font-size: 12px; }
+      #frames { display: flex; gap: 4px; }
+      iframe { width: 390px; height: 720px; border: 1px solid #888; }
+      #results { white-space: pre-wrap; padding: 8px; }
+      .ok { color: #0a7d33; }
+      .fail { color: #b42318; font-weight: bold; }
+    </style>
+  </head>
+  <body>
+    <div id="frames">
+      <iframe id="app-a" title="复核员台账" src="/"></iframe>
+      <iframe id="app-b" title="编辑/校对窗口" src="/"></iframe>
+    </div>
+    <div id="results">启动中…</div>
+    <div id="done" data-state="running"></div>
+    <script type="module" src="./run.js"></script>
+  </body>
+</html>

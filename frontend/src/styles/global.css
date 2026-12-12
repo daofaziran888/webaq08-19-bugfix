@@ -176,19 +176,55 @@ h2 {
   border-radius: 10px;
   background: white;
 }
+/*
+ * 固定布局 + 固定最小宽度：表格列宽只由 colgroup 决定，与当前有多少行、
+ * 标题长短无关。空结果时表格仍保持完整宽度，操作列不会被挤出可视区域，
+ * 各次查询结果之间操作列边界的横向变化为 0。
+ */
+.data-table {
+  table-layout: fixed;
+  min-width: 960px;
+}
 .data-table th,
 .data-table td {
   border: 0;
   border-bottom: 1px solid var(--border);
   padding: 11px 12px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  vertical-align: top;
 }
 .data-table th {
   background: #e6ede7;
   color: #344e40;
   white-space: nowrap;
 }
-.table-scroll td {
-  min-width: 7em;
+.cell-wrap {
+  min-width: 0;
+}
+/* 操作列固定在滚动容器右侧：任何筛选结果下都不需要重新横滚即可用键盘到达 */
+.action-head,
+.row-actions {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background: #fff;
+  box-shadow: -1px 0 0 var(--border);
+}
+.data-table th.action-head {
+  background: #e6ede7;
+  z-index: 3;
+}
+/* 空结果行同样占满全部列，维持表格宽度与操作列位置 */
+.empty-row .empty-cell {
+  height: 3.25rem;
+}
+.empty-state {
+  display: inline-block;
+  text-align: left;
+  color: var(--muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .row-actions {
   flex-wrap: wrap;

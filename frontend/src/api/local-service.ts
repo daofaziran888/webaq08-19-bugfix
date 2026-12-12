@@ -2,6 +2,7 @@ import { MODULE_BY_KEY } from '@/data/modules'
 import { allRows, listRows, resetRows, saveRows } from '@/data/local-store'
 import type { ActionResult, EntryRow, ModuleMeta, OverviewResult, PageResult } from '@/data/types'
 import { domainFor } from '@/domain'
+import { checkProofingForArticle } from '@/domain/article'
 
 // 会写进数据的「往回走」动作：命中就把这条记录标成异常态，看板上能一眼看出来。
 const NEGATIVE_ACTIONS = ['撤回', '撤销', '作废', '拒绝', '驳回', '停用', '忽略', '下线', '回滚']
@@ -64,6 +65,13 @@ export function runAction(key: string, id: number, action: string): ActionResult
     const link = rows[index][hold.match_field]
     if (!link || listRows(hold.source).some(row => row[hold.match_field] === link && row.status === hold.source_status)) {
       return { ok: false, message: hold.message }
+    }
+  }
+  // 公报文稿核准前必须有校对台已提交且通过的校对记录；草稿或退稿一律拒绝，状态不变。
+  if (key === 'article' && action === '核准文稿') {
+    const gate = checkProofingForArticle(String(rows[index]['公报编号'] ?? ''))
+    if (!gate.canApprove) {
+      return { ok: false, message: gate.message }
     }
   }
   const lastStatus = meta.statuses[meta.statuses.length - 1]
